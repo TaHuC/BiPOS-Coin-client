@@ -234,8 +234,10 @@
               <q-input
                 v-model.number="form.coinDebounceMs"
                 type="number"
+                min="15"
+                max="200"
                 label="Монета debounce (ms)"
-                hint="мин. между импулси · 80"
+                hint="мин. между импулси · 20–25 (не 80 — губи multi-pulse монети)"
                 filled
                 dense
                 :disable="!fieldOk('coinDebounceMs')"
