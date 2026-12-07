@@ -162,7 +162,9 @@ const typeLabels = {
   remote_clear_credit: 'Отдалечено изчистване кредит',
   ota_request: 'OTA заявка',
   ota_start: 'OTA старт',
-  ota_fail: 'OTA грешка'
+  ota_fail: 'OTA грешка',
+  boot: 'BOOT / рестарт',
+  boot_pin: 'Coin GPIO'
 }
 
 const columns = computed(() => {

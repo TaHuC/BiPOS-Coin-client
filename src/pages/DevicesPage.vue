@@ -484,7 +484,23 @@ const logTypeLabels = {
   ota_request: 'OTA заявка',
   ota_start: 'OTA старт',
   ota_fail: 'OTA грешка',
-  restart_request: 'Рестарт заявка'
+  restart_request: 'Рестарт заявка',
+  boot: 'РЕСТАРТ / BOOT',
+  boot_pin: 'Coin GPIO (diag)'
+}
+
+const bootReasonNames = {
+  0: 'UNKNOWN',
+  1: 'POWERON (вкл. захранване)',
+  2: 'EXT (външен reset)',
+  3: 'SW (софтуерен restart)',
+  4: 'PANIC (crash)',
+  5: 'INT_WDT',
+  6: 'TASK_WDT',
+  7: 'WDT',
+  8: 'DEEPSLEEP',
+  9: 'BROWNOUT (спад на захранване!)',
+  10: 'SDIO'
 }
 
 const overpayOptions = [
@@ -566,6 +582,8 @@ function logLabel(t) {
 
 function logValue(e) {
   const v = Number(e.value) || 0
+  if (e.type === 'boot') return bootReasonNames[v] || `code ${v}`
+  if (e.type === 'boot_pin') return `GPIO${v}`
   if (e.type === 'coin' || e.type === 'unlock' || e.type === 'unlock_pre_cr' ||
       e.type === 'unlock_blocked_cr' || e.type === 'unlock_wait_train' || e.type === 'credit_kept') {
     return euro(v)
@@ -602,10 +620,20 @@ function logExplain(e) {
   if (e.type === 'relay_on') return `Реле пуснато за ${v} ms`
   if (e.type === 'passage' || e.type === 'passage_auto') return 'Цикълът приключи нормално'
   if (e.type === 'force_unlock' || e.type === 'remote_unlock') return 'От админ бутон Отвори'
+  if (e.type === 'boot') {
+    const v = Number(e.value) || 0
+    if (v === 9) return 'ESP рестартира от слаб ток — LCD загасва = reboot, не софтуерен glitch'
+    if (v === 3) return 'Софтуерен restart (OTA / remote / бутон)'
+    if (v === 1) return 'Студен старт (захранване)'
+    return bootReasonNames[v] || `Reset code ${v}`
+  }
+  if (e.type === 'boot_pin') return 'Пинът за монетника (трябва GPIO27) — не е strapping pin'
   return e.type
 }
 
 function logRowClass(e) {
+  if (e.type === 'boot' && Number(e.value) === 9) return 'bg-negative text-white'
+  if (e.type === 'boot') return 'bg-purple-2'
   if (e.type === 'unlock' || e.type === 'force_unlock') return 'bg-green-1'
   if (e.type === 'unlock_blocked' || e.type === 'unlock_blocked_cr') return 'bg-orange-2'
   if (e.type === 'coin_drop' || e.type === 'unlock_wait_train') return 'bg-yellow-2'
