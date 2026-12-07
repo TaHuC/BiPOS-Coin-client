@@ -248,8 +248,10 @@
           <q-input
             v-model.number="form.coinTrainGapMs"
             type="number"
+            min="400"
+            max="2000"
             label="Край на монета / пауза (ms)"
-            hint="тишина след последния импулс = 1 монета (5×10¢ → 0.50) · по подразбиране 300"
+            hint="тишина след последния импулс = 1 монета (5×10¢ → 0.50) · мин. 400–500 (не 300!)"
             filled
             dense
             :disable="!fieldOk('coinTrainGapMs')"
@@ -502,7 +504,7 @@ async function openSettings(row) {
       passageIgnoreMs: d.passageIgnoreMs,
       passageTimeoutSec: Math.round((d.passageTimeoutMs ?? 0) / 1000),
       coinDebounceMs: d.coinDebounceMs,
-      coinTrainGapMs: d.coinTrainGapMs ?? 300,
+      coinTrainGapMs: d.coinTrainGapMs ?? 500,
       sensorType: d.sensorType,
       creditClearMin: d.creditClearMin ?? 0,
       lcdLine2: d.lcdLine2 || ''
