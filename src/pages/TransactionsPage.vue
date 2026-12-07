@@ -138,7 +138,15 @@ const periodOptions = [
 
 const typeLabels = {
   coin: 'Монета',
+  coin_pulses: 'Импулси (train)',
+  train_gap: 'Train gap',
+  coin_drop: 'Отхвърлени импулси',
   unlock: 'Отключване',
+  unlock_pre_cr: 'Кредит преди unlock',
+  unlock_blocked: 'Unlock блокиран',
+  unlock_blocked_cr: 'Кредит при блок',
+  unlock_wait_train: 'Чака край монета',
+  credit_kept: 'Кредит запазен',
   passage: 'Преминаване',
   passage_timeout: 'Таймаут датчик',
   relay_on: 'Реле ON',
@@ -152,7 +160,9 @@ const typeLabels = {
   restart_request: 'Рестарт',
   remote_unlock: 'Отдалечено отключване',
   remote_clear_credit: 'Отдалечено изчистване кредит',
-  ota_request: 'OTA заявка'
+  ota_request: 'OTA заявка',
+  ota_start: 'OTA старт',
+  ota_fail: 'OTA грешка'
 }
 
 const columns = computed(() => {

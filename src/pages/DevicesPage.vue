@@ -365,12 +365,17 @@
       </q-card>
     </q-dialog>
 
-    <q-dialog v-model="logDlg" :maximized="$q.screen.lt.sm">
-      <q-card class="settings-card" style="min-width: min(720px, 96vw)">
-        <q-card-section class="row items-center">
-          <div class="text-h6">Лог · {{ logDeviceName }}</div>
-          <q-space />
-          <q-btn flat round icon="refresh" :loading="logLoading" @click="loadLog" />
+    <q-dialog v-model="logDlg" :maximized="$q.screen.lt.sm" @hide="stopLogLive">
+      <q-card class="settings-card" style="min-width: min(780px, 96vw)">
+        <q-card-section class="row items-center q-col-gutter-sm">
+          <div class="col">
+            <div class="text-h6">Лог · {{ logDeviceName }}</div>
+            <div class="text-caption text-grey-6">
+              Жива хронология · обновява се на {{ LOG_LIVE_MS / 1000 }}s · FW ≥ 1.2.15 за пълни diag събития
+            </div>
+          </div>
+          <q-toggle v-model="logLive" label="Live" color="positive" dense @update:model-value="onLogLive" />
+          <q-btn flat round icon="refresh" :loading="logLoading" @click="() => loadLog()" />
           <q-btn flat round icon="close" v-close-popup />
         </q-card-section>
         <q-card-section v-if="logWarnings.length" class="q-pt-none">
@@ -385,11 +390,13 @@
         </q-card-section>
         <q-card-section class="q-pt-none settings-body">
           <div class="text-caption text-grey-6 q-mb-sm">
-            Хронология от модула (монета / импулси / unlock). Пусни 50¢ и натисни Обнови.
+            Пусни 50¢ и гледай реда: <strong>импулси → монета → unlock → реле</strong>.
+            Ако има 2× unlock или coin_drop — причината е в жълто/червено.
           </div>
           <q-markup-table flat bordered dense>
             <thead>
               <tr>
+                <th class="text-left">#</th>
                 <th class="text-left">Време</th>
                 <th class="text-left">Събитие</th>
                 <th class="text-right">Стойност</th>
@@ -397,7 +404,8 @@
               </tr>
             </thead>
             <tbody>
-              <tr v-for="e in logEvents" :key="e.id" :class="logRowClass(e)">
+              <tr v-for="e in logEventsNewestFirst" :key="e.id" :class="logRowClass(e)">
+                <td class="text-grey-6">{{ e.id }}</td>
                 <td>{{ formatTime(e.createdAt) }}</td>
                 <td>
                   <div>{{ logLabel(e.type) }}</div>
@@ -407,7 +415,7 @@
                 <td class="text-right">{{ euro(e.creditCents) }}</td>
               </tr>
               <tr v-if="!logEvents.length && !logLoading">
-                <td colspan="4" class="text-grey-6">Няма събития</td>
+                <td colspan="5" class="text-grey-6">Няма събития още — пусни монета</td>
               </tr>
             </tbody>
           </q-markup-table>
@@ -424,6 +432,7 @@ import { api } from 'boot/axios'
 import { useAuthStore } from 'stores/auth'
 
 const REFRESH_MS = 15000
+const LOG_LIVE_MS = 3000
 
 const $q = useQuasar()
 const auth = useAuthStore()
@@ -432,6 +441,7 @@ const latestFw = inject('latestFw', ref(''))
 
 const loading = ref(false)
 let refreshTimer = null
+let logLiveTimer = null
 const saving = ref(false)
 const devices = ref([])
 const clients = ref([])
@@ -439,11 +449,14 @@ const dlg = ref(false)
 const form = ref({})
 const allowedFields = ref([])
 const logDlg = ref(false)
+const logLive = ref(true)
 const logLoading = ref(false)
 const logDeviceId = ref('')
 const logDeviceName = ref('')
 const logEvents = ref([])
 const logWarnings = ref([])
+
+const logEventsNewestFirst = computed(() => [...logEvents.value].reverse())
 
 const logTypeLabels = {
   coin: 'Монета (сума)',
@@ -462,7 +475,16 @@ const logTypeLabels = {
   relay_on: 'Реле ON',
   force_unlock: 'Ръчно / remote unlock',
   unlock_wait: 'Забавяне преди реле',
-  unlock_wait_next: 'Пауза преди следващо'
+  unlock_wait_next: 'Пауза преди следващо',
+  credit_clear: 'Изчистен кредит',
+  credit_idle_clear: 'Авто нулиране кредит',
+  cashout: 'Инкасо',
+  remote_unlock: 'Remote Отвори',
+  remote_clear_credit: 'Remote изчистване',
+  ota_request: 'OTA заявка',
+  ota_start: 'OTA старт',
+  ota_fail: 'OTA грешка',
+  restart_request: 'Рестарт заявка'
 }
 
 const overpayOptions = [
@@ -558,47 +580,81 @@ function logValue(e) {
 
 function logExplain(e) {
   const v = Number(e.value) || 0
-  if (e.type === 'coin_pulses') return `Монетникът изпрати ${v} импулса в този train`
+  if (e.type === 'coin_pulses') {
+    return v === 5
+      ? 'OK за 50¢ при 10¢/импулс'
+      : `Очаквани 5 за 50¢ — сега ${v} (ако под 5: gap дълъг/губи импулси; ако над 5: двоен count)`
+  }
   if (e.type === 'coin') return `Добавени ${euro(v)} към кредита`
-  if (e.type === 'train_gap') return `Използвана пауза за край на монета`
-  if (e.type === 'coin_drop') return `Импулси след начало на unlock (игнорирани) — ако са много, train gap е кратък`
-  if (e.type === 'unlock_pre_cr') return `Кредитът точно преди да се удържи цената`
-  if (e.type === 'unlock') return `Удържана цена · релето ще мръдне след ~300 ms`
-  if (e.type === 'unlock_blocked') return `Втори unlock спрян (${(v / 1000).toFixed(1)}s след предишния)`
-  if (e.type === 'credit_kept') return `Таймаут без преминаване — кредитът НЕ се харчи за 2-ро отключване`
-  if (e.type === 'passage_timeout') return `Никой не мина в срока`
-  return ''
+  if (e.type === 'train_gap') return `Тишина ${v} ms преди да се затвори монетата`
+  if (e.type === 'coin_drop') {
+    return v > 0
+      ? `${v} импулса след unlock (игнорирани) — ако виждаш това + 2-ри unlock, gap е бил кратък`
+      : ''
+  }
+  if (e.type === 'unlock_pre_cr') return `Преди удържане на цената кредитът е бил ${euro(v)}`
+  if (e.type === 'unlock') return `Удържани ${euro(v)} · реле след ~300 ms`
+  if (e.type === 'unlock_blocked') return `Втори unlock СПРЯН — минаха само ${(v / 1000).toFixed(1)}s`
+  if (e.type === 'unlock_blocked_cr') return `Имало е ${euro(v)} кредит, но unlock е блокиран`
+  if (e.type === 'unlock_wait_train') return `Има достатъчен кредит (${euro(v)}), но още идват импулси`
+  if (e.type === 'credit_kept') return `Timeout без преминаване — кредит ${euro(v)} остава, БЕЗ 2-ро отключване`
+  if (e.type === 'passage_timeout') return `Никой не мина за ${v} ms`
+  if (e.type === 'relay_on') return `Реле пуснато за ${v} ms`
+  if (e.type === 'passage' || e.type === 'passage_auto') return 'Цикълът приключи нормално'
+  if (e.type === 'force_unlock' || e.type === 'remote_unlock') return 'От админ бутон Отвори'
+  return e.type
 }
 
 function logRowClass(e) {
   if (e.type === 'unlock' || e.type === 'force_unlock') return 'bg-green-1'
   if (e.type === 'unlock_blocked' || e.type === 'unlock_blocked_cr') return 'bg-orange-2'
-  if (e.type === 'coin_drop') return 'bg-yellow-2'
+  if (e.type === 'coin_drop' || e.type === 'unlock_wait_train') return 'bg-yellow-2'
   if (e.type === 'passage_timeout') return 'bg-red-1'
+  if (e.type === 'coin' || e.type === 'coin_pulses') return 'bg-blue-1'
   return ''
+}
+
+function stopLogLive() {
+  if (logLiveTimer) {
+    clearInterval(logLiveTimer)
+    logLiveTimer = null
+  }
+}
+
+function startLogLive() {
+  stopLogLive()
+  if (!logLive.value || !logDlg.value) return
+  logLiveTimer = setInterval(() => loadLog({ quiet: true }), LOG_LIVE_MS)
+}
+
+function onLogLive(on) {
+  if (on) startLogLive()
+  else stopLogLive()
 }
 
 async function openLog(row) {
   logDeviceId.value = row.id
   logDeviceName.value = `${row.name || row.id}`
+  logLive.value = true
   logDlg.value = true
   await loadLog()
+  startLogLive()
 }
 
-async function loadLog() {
+async function loadLog({ quiet = false } = {}) {
   if (!logDeviceId.value) return
-  logLoading.value = true
+  if (!quiet) logLoading.value = true
   try {
     const { data } = await api.get(`/api/admin/devices/${logDeviceId.value}/log`, {
       headers: auth.headers,
-      params: { limit: 100 }
+      params: { limit: 150 }
     })
     logEvents.value = data.events || []
     logWarnings.value = data.warnings || []
   } catch {
-    $q.notify({ type: 'negative', message: 'Не мога да заредя лога' })
+    if (!quiet) $q.notify({ type: 'negative', message: 'Не мога да заредя лога' })
   } finally {
-    logLoading.value = false
+    if (!quiet) logLoading.value = false
   }
 }
 
@@ -804,6 +860,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  stopLogLive()
   if (refreshTimer) {
     clearInterval(refreshTimer)
     refreshTimer = null
