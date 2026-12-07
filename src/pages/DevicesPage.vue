@@ -84,6 +84,14 @@
         <q-td :props="props" class="q-gutter-xs">
           <q-btn dense flat color="primary" label="Настройки" @click="openSettings(props.row)" />
           <q-btn
+            v-if="auth.isAdmin || auth.can('canViewStats')"
+            dense
+            flat
+            color="secondary"
+            label="Лог"
+            @click="openLog(props.row)"
+          />
+          <q-btn
             v-if="canOpen"
             dense
             flat
@@ -332,7 +340,7 @@
                 min="0"
                 max="600"
                 label="Изчакване за преминаване (сек)"
-                hint="след отключване · ако никой не мине — пуска следваща монета · 0 = безкрайно (забива!)"
+                hint="след отключване · ако никой не мине — кредитът остава, без 2-ро отключване · 0 = безкрайно"
                 filled
                 dense
                 :disable="!fieldOk('passageTimeoutMs')"
@@ -354,6 +362,56 @@
           <q-btn flat label="Отказ" v-close-popup />
           <q-btn color="primary" label="Запази" :loading="saving" @click="save" />
         </q-card-actions>
+      </q-card>
+    </q-dialog>
+
+    <q-dialog v-model="logDlg" :maximized="$q.screen.lt.sm">
+      <q-card class="settings-card" style="min-width: min(720px, 96vw)">
+        <q-card-section class="row items-center">
+          <div class="text-h6">Лог · {{ logDeviceName }}</div>
+          <q-space />
+          <q-btn flat round icon="refresh" :loading="logLoading" @click="loadLog" />
+          <q-btn flat round icon="close" v-close-popup />
+        </q-card-section>
+        <q-card-section v-if="logWarnings.length" class="q-pt-none">
+          <q-banner
+            v-for="(w, i) in logWarnings"
+            :key="i"
+            class="bg-negative text-white q-mb-sm"
+            rounded
+          >
+            {{ w.message }}
+          </q-banner>
+        </q-card-section>
+        <q-card-section class="q-pt-none settings-body">
+          <div class="text-caption text-grey-6 q-mb-sm">
+            Хронология от модула (монета / импулси / unlock). Пусни 50¢ и натисни Обнови.
+          </div>
+          <q-markup-table flat bordered dense>
+            <thead>
+              <tr>
+                <th class="text-left">Време</th>
+                <th class="text-left">Събитие</th>
+                <th class="text-right">Стойност</th>
+                <th class="text-right">Кредит</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="e in logEvents" :key="e.id" :class="logRowClass(e)">
+                <td>{{ formatTime(e.createdAt) }}</td>
+                <td>
+                  <div>{{ logLabel(e.type) }}</div>
+                  <div class="text-caption text-grey-6">{{ logExplain(e) }}</div>
+                </td>
+                <td class="text-right">{{ logValue(e) }}</td>
+                <td class="text-right">{{ euro(e.creditCents) }}</td>
+              </tr>
+              <tr v-if="!logEvents.length && !logLoading">
+                <td colspan="4" class="text-grey-6">Няма събития</td>
+              </tr>
+            </tbody>
+          </q-markup-table>
+        </q-card-section>
       </q-card>
     </q-dialog>
   </q-page>
@@ -380,6 +438,32 @@ const clients = ref([])
 const dlg = ref(false)
 const form = ref({})
 const allowedFields = ref([])
+const logDlg = ref(false)
+const logLoading = ref(false)
+const logDeviceId = ref('')
+const logDeviceName = ref('')
+const logEvents = ref([])
+const logWarnings = ref([])
+
+const logTypeLabels = {
+  coin: 'Монета (сума)',
+  coin_pulses: 'Импулси в монетата',
+  train_gap: 'Пауза train (настройка)',
+  coin_drop: 'Отхвърлени импулси (inhibit)',
+  unlock: 'Отключване',
+  unlock_pre_cr: 'Кредит преди unlock',
+  unlock_blocked: 'Unlock БЛОКИРАН (dup)',
+  unlock_blocked_cr: 'Кредит при блокиран unlock',
+  unlock_wait_train: 'Чака край на монета',
+  credit_kept: 'Кредит запазен (timeout)',
+  passage_timeout: 'Таймаут датчик',
+  passage: 'Преминаване',
+  passage_auto: 'Авто преминаване',
+  relay_on: 'Реле ON',
+  force_unlock: 'Ръчно / remote unlock',
+  unlock_wait: 'Забавяне преди реле',
+  unlock_wait_next: 'Пауза преди следващо'
+}
 
 const overpayOptions = [
   { label: 'Кредит за следващ', value: 0 },
@@ -452,6 +536,70 @@ function fwTooltip(fw) {
 function fieldOk(key) {
   if (auth.isAdmin) return true
   return allowedFields.value.includes(key)
+}
+
+function logLabel(t) {
+  return logTypeLabels[t] || t
+}
+
+function logValue(e) {
+  const v = Number(e.value) || 0
+  if (e.type === 'coin' || e.type === 'unlock' || e.type === 'unlock_pre_cr' ||
+      e.type === 'unlock_blocked_cr' || e.type === 'unlock_wait_train' || e.type === 'credit_kept') {
+    return euro(v)
+  }
+  if (e.type === 'coin_pulses' || e.type === 'coin_drop') return `${v} имп.`
+  if (e.type === 'train_gap' || e.type === 'relay_on' || e.type === 'unlock_wait' ||
+      e.type === 'unlock_wait_next' || e.type === 'unlock_blocked' || e.type === 'passage_timeout') {
+    return `${v} ms`
+  }
+  return String(v)
+}
+
+function logExplain(e) {
+  const v = Number(e.value) || 0
+  if (e.type === 'coin_pulses') return `Монетникът изпрати ${v} импулса в този train`
+  if (e.type === 'coin') return `Добавени ${euro(v)} към кредита`
+  if (e.type === 'train_gap') return `Използвана пауза за край на монета`
+  if (e.type === 'coin_drop') return `Импулси след начало на unlock (игнорирани) — ако са много, train gap е кратък`
+  if (e.type === 'unlock_pre_cr') return `Кредитът точно преди да се удържи цената`
+  if (e.type === 'unlock') return `Удържана цена · релето ще мръдне след ~300 ms`
+  if (e.type === 'unlock_blocked') return `Втори unlock спрян (${(v / 1000).toFixed(1)}s след предишния)`
+  if (e.type === 'credit_kept') return `Таймаут без преминаване — кредитът НЕ се харчи за 2-ро отключване`
+  if (e.type === 'passage_timeout') return `Никой не мина в срока`
+  return ''
+}
+
+function logRowClass(e) {
+  if (e.type === 'unlock' || e.type === 'force_unlock') return 'bg-green-1'
+  if (e.type === 'unlock_blocked' || e.type === 'unlock_blocked_cr') return 'bg-orange-2'
+  if (e.type === 'coin_drop') return 'bg-yellow-2'
+  if (e.type === 'passage_timeout') return 'bg-red-1'
+  return ''
+}
+
+async function openLog(row) {
+  logDeviceId.value = row.id
+  logDeviceName.value = `${row.name || row.id}`
+  logDlg.value = true
+  await loadLog()
+}
+
+async function loadLog() {
+  if (!logDeviceId.value) return
+  logLoading.value = true
+  try {
+    const { data } = await api.get(`/api/admin/devices/${logDeviceId.value}/log`, {
+      headers: auth.headers,
+      params: { limit: 100 }
+    })
+    logEvents.value = data.events || []
+    logWarnings.value = data.warnings || []
+  } catch {
+    $q.notify({ type: 'negative', message: 'Не мога да заредя лога' })
+  } finally {
+    logLoading.value = false
+  }
 }
 
 async function load({ quiet = false } = {}) {
