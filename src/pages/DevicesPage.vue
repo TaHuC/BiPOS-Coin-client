@@ -388,10 +388,27 @@
             {{ w.message }}
           </q-banner>
         </q-card-section>
+        <q-card-section v-if="logStory.length" class="q-pt-none">
+          <q-banner class="bg-blue-1 text-dark" rounded dense>
+            <div class="text-subtitle2 q-mb-xs">Какво се случи (пари)</div>
+            <div v-for="(line, i) in logStory" :key="i" class="text-body2">{{ line }}</div>
+          </q-banner>
+        </q-card-section>
         <q-card-section class="q-pt-none settings-body">
-          <div class="text-caption text-grey-6 q-mb-sm">
-            Пусни 50¢ и гледай реда: <strong>импулси → монета → unlock → реле</strong>.
-            Ако има 2× unlock или coin_drop — причината е в жълто/червено.
+          <div class="row items-center q-col-gutter-sm q-mb-sm">
+            <div class="col-auto text-caption text-grey-6">
+              Синьо = монета · зелено = отключване · лилаво = auto от остатък
+            </div>
+            <q-btn-toggle
+              v-model="logFilter"
+              class="col-auto"
+              dense
+              toggle-color="primary"
+              :options="[
+                { label: 'Пари', value: 'money' },
+                { label: 'Всички', value: 'all' }
+              ]"
+            />
           </div>
           <q-markup-table flat bordered dense>
             <thead>
@@ -404,7 +421,7 @@
               </tr>
             </thead>
             <tbody>
-              <tr v-for="e in logEventsNewestFirst" :key="e.id" :class="logRowClass(e)">
+              <tr v-for="e in logEventsFiltered" :key="e.id" :class="logRowClass(e)">
                 <td class="text-grey-6">{{ e.id }}</td>
                 <td>{{ formatTime(e.createdAt) }}</td>
                 <td>
@@ -414,7 +431,7 @@
                 <td class="text-right">{{ logValue(e) }}</td>
                 <td class="text-right">{{ euro(e.creditCents) }}</td>
               </tr>
-              <tr v-if="!logEvents.length && !logLoading">
+              <tr v-if="!logEventsFiltered.length && !logLoading">
                 <td colspan="5" class="text-grey-6">Няма събития още — пусни монета</td>
               </tr>
             </tbody>
@@ -455,15 +472,84 @@ const logDeviceId = ref('')
 const logDeviceName = ref('')
 const logEvents = ref([])
 const logWarnings = ref([])
+const logFilter = ref('money')
+
+const LOG_MONEY_TYPES = new Set([
+  'coin', 'coin_pulses', 'credit_now', 'unlock', 'unlock_auto', 'unlock_pre_cr',
+  'passage', 'passage_auto', 'passage_timeout', 'credit_kept', 'force_unlock',
+  'remote_unlock', 'credit_clear', 'cashout', 'boot', 'coin_drop',
+  'unlock_blocked', 'unlock_blocked_cr'
+])
 
 const logEventsNewestFirst = computed(() => [...logEvents.value].reverse())
 
+const logEventsFiltered = computed(() => {
+  const list = logEventsNewestFirst.value
+  if (logFilter.value === 'all') return list
+  return list.filter((e) => LOG_MONEY_TYPES.has(e.type))
+})
+
+/** Human summary: how much inserted vs how many unlocks in this window */
+const logStory = computed(() => {
+  const ev = logEvents.value
+  if (!ev.length) return []
+  let coins = 0
+  let coinN = 0
+  let unlockN = 0
+  let unlockAutoN = 0
+  let paid = 0
+  let passN = 0
+  let tmoN = 0
+  let kept = 0
+  for (const e of ev) {
+    const v = Number(e.value) || 0
+    if (e.type === 'coin') {
+      coins += v
+      coinN++
+    } else if (e.type === 'unlock') {
+      unlockN++
+      paid += v
+    } else if (e.type === 'unlock_auto') {
+      unlockAutoN++
+      paid += v
+    } else if (e.type === 'passage' || e.type === 'passage_auto') {
+      passN++
+    } else if (e.type === 'passage_timeout') {
+      tmoN++
+    } else if (e.type === 'credit_kept') {
+      kept = v
+    }
+  }
+  const lines = []
+  if (coinN > 0) {
+    lines.push(`Монети в прозореца: ${coinN} бр. → +${euro(coins)}`)
+  } else {
+    lines.push('Няма ред „Монета“ тук — парите са пуснати по-рано (остатъчен кредит) или скрол нагоре')
+  }
+  const totalUnlock = unlockN + unlockAutoN
+  if (totalUnlock > 0) {
+    const parts = []
+    if (unlockN) parts.push(`${unlockN}× от монета/нов кредит`)
+    if (unlockAutoN) parts.push(`${unlockAutoN}× auto от остатък след преминаване`)
+    lines.push(`Отключвания: ${totalUnlock} (${parts.join(', ')}) · удържани ${euro(paid)}`)
+  }
+  if (passN || tmoN) {
+    lines.push(`Преминавания ${passN} · таймаути ${tmoN}`)
+  }
+  if (kept > 0) {
+    lines.push(`Остатък след timeout: ${euro(kept)} (чака следваща монета / следващо отключване)`)
+  }
+  return lines
+})
+
 const logTypeLabels = {
-  coin: 'Монета (сума)',
+  coin: 'Монета пусната',
   coin_pulses: 'Импулси в монетата',
+  credit_now: 'Кредит сега (баланс)',
   train_gap: 'Пауза train (настройка)',
   coin_drop: 'Отхвърлени импулси (inhibit)',
-  unlock: 'Отключване',
+  unlock: 'Отключване (от кредит/монета)',
+  unlock_auto: 'Авто отключване (остатък)',
   unlock_pre_cr: 'Кредит преди unlock',
   unlock_blocked: 'Unlock БЛОКИРАН (dup)',
   unlock_blocked_cr: 'Кредит при блокиран unlock',
@@ -584,8 +670,9 @@ function logValue(e) {
   const v = Number(e.value) || 0
   if (e.type === 'boot') return bootReasonNames[v] || `code ${v}`
   if (e.type === 'boot_pin') return `GPIO${v}`
-  if (e.type === 'coin' || e.type === 'unlock' || e.type === 'unlock_pre_cr' ||
-      e.type === 'unlock_blocked_cr' || e.type === 'unlock_wait_train' || e.type === 'credit_kept') {
+  if (e.type === 'coin' || e.type === 'unlock' || e.type === 'unlock_auto' ||
+      e.type === 'unlock_pre_cr' || e.type === 'unlock_blocked_cr' ||
+      e.type === 'unlock_wait_train' || e.type === 'credit_kept' || e.type === 'credit_now') {
     return euro(v)
   }
   if (e.type === 'coin_pulses' || e.type === 'coin_drop') return `${v} имп.`
@@ -598,47 +685,54 @@ function logValue(e) {
 
 function logExplain(e) {
   const v = Number(e.value) || 0
+  const bal = euro(e.creditCents)
   if (e.type === 'coin_pulses') {
     return v === 5
       ? 'OK за 50¢ при 10¢/импулс'
-      : `Очаквани 5 за 50¢ — сега ${v} (ако под 5: gap дълъг/губи импулси; ако над 5: двоен count)`
+      : `Очаквани 5 за 50¢ — сега ${v}`
   }
-  if (e.type === 'coin') return `Добавени ${euro(v)} към кредита`
+  if (e.type === 'coin') return `Клиентът пусна ${euro(v)} → баланс става ${bal}`
+  if (e.type === 'credit_now') return `Текущ баланс след операцията: ${euro(v)}`
   if (e.type === 'train_gap') return `Тишина ${v} ms преди да се затвори монетата`
   if (e.type === 'coin_drop') {
     return v > 0
-      ? `${v} импулса след unlock (игнорирани) — ако виждаш това + 2-ри unlock, gap е бил кратък`
+      ? `${v} импулса след unlock (игнорирани)`
       : ''
   }
-  if (e.type === 'unlock_pre_cr') return `Преди удържане на цената кредитът е бил ${euro(v)}`
-  if (e.type === 'unlock') return `Удържани ${euro(v)} · реле след ~300 ms`
+  if (e.type === 'unlock_pre_cr') return `Имало ${euro(v)} преди удържане на цената → после баланс ${bal}`
+  if (e.type === 'unlock') return `Удържани ${euro(v)} за 1 отключване (от пуснати пари) · остават ${bal}`
+  if (e.type === 'unlock_auto') {
+    return `След преминаване още има ≥ цена → ново отключване −${euro(v)} (не е нова монета) · остават ${bal}`
+  }
   if (e.type === 'unlock_blocked') return `Втори unlock СПРЯН — минаха само ${(v / 1000).toFixed(1)}s`
   if (e.type === 'unlock_blocked_cr') return `Имало е ${euro(v)} кредит, но unlock е блокиран`
   if (e.type === 'unlock_wait_train') return `Има достатъчен кредит (${euro(v)}), но още идват импулси`
-  if (e.type === 'credit_kept') return `Timeout без преминаване — кредит ${euro(v)} остава, БЕЗ 2-ро отключване`
+  if (e.type === 'credit_kept') return `Timeout — никой не мина; ${euro(v)} остават в кредита (без безплатно 2-ро отключване)`
   if (e.type === 'passage_timeout') return `Никой не мина за ${v} ms`
   if (e.type === 'relay_on') return `Реле пуснато за ${v} ms`
-  if (e.type === 'passage' || e.type === 'passage_auto') return 'Цикълът приключи нормално'
+  if (e.type === 'passage' || e.type === 'passage_auto') {
+    return `Преминаване OK · ако баланс ≥ цена → следва auto отключване`
+  }
   if (e.type === 'force_unlock' || e.type === 'remote_unlock') return 'От админ бутон Отвори'
   if (e.type === 'boot') {
-    const v = Number(e.value) || 0
-    if (v === 9) return 'ESP рестартира от слаб ток — LCD загасва = reboot, не софтуерен glitch'
+    if (v === 9) return 'ESP рестартира от слаб ток — LCD загасва = reboot'
     if (v === 3) return 'Софтуерен restart (OTA / remote / бутон)'
     if (v === 1) return 'Студен старт (захранване)'
     return bootReasonNames[v] || `Reset code ${v}`
   }
-  if (e.type === 'boot_pin') return 'Пинът за монетника (трябва GPIO27) — не е strapping pin'
+  if (e.type === 'boot_pin') return 'Пинът за монетника (трябва GPIO27)'
   return e.type
 }
 
 function logRowClass(e) {
   if (e.type === 'boot' && Number(e.value) === 9) return 'bg-negative text-white'
   if (e.type === 'boot') return 'bg-purple-2'
+  if (e.type === 'unlock_auto') return 'bg-purple-1'
   if (e.type === 'unlock' || e.type === 'force_unlock') return 'bg-green-1'
   if (e.type === 'unlock_blocked' || e.type === 'unlock_blocked_cr') return 'bg-orange-2'
   if (e.type === 'coin_drop' || e.type === 'unlock_wait_train') return 'bg-yellow-2'
   if (e.type === 'passage_timeout') return 'bg-red-1'
-  if (e.type === 'coin' || e.type === 'coin_pulses') return 'bg-blue-1'
+  if (e.type === 'coin' || e.type === 'coin_pulses' || e.type === 'credit_now') return 'bg-blue-1'
   return ''
 }
 

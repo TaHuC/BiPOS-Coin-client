@@ -164,7 +164,9 @@ const typeLabels = {
   ota_start: 'OTA старт',
   ota_fail: 'OTA грешка',
   boot: 'BOOT / рестарт',
-  boot_pin: 'Coin GPIO'
+  boot_pin: 'Coin GPIO',
+  unlock_auto: 'Авто отключване (остатък)',
+  credit_now: 'Кредит баланс'
 }
 
 const columns = computed(() => {
