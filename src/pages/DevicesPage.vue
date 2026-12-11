@@ -559,13 +559,13 @@ const logTypeLabels = {
   passage: 'Преминаване',
   passage_auto: 'Авто преминаване',
   relay_on: 'Реле ON',
-  force_unlock: 'Ръчно / remote unlock',
+  force_unlock: 'Отвори ИЗПЪЛНЕНО на устройство',
   unlock_wait: 'Забавяне преди реле',
   unlock_wait_next: 'Пауза преди следващо',
   credit_clear: 'Изчистен кредит',
   credit_idle_clear: 'Авто нулиране кредит',
   cashout: 'Инкасо',
-  remote_unlock: 'Remote Отвори',
+  remote_unlock: 'Отвори (заявка — чака устройство)',
   remote_clear_credit: 'Remote изчистване',
   ota_request: 'OTA заявка',
   ota_start: 'OTA старт',
@@ -713,7 +713,10 @@ function logExplain(e) {
   if (e.type === 'passage' || e.type === 'passage_auto') {
     return `Преминаване OK · ако баланс ≥ цена → следва auto отключване`
   }
-  if (e.type === 'force_unlock' || e.type === 'remote_unlock') return 'От админ бутон Отвори'
+  if (e.type === 'remote_unlock') {
+    return 'Заявка на сървъра — чака heartbeat. Реално отваряне = force_unlock + Реле ON'
+  }
+  if (e.type === 'force_unlock') return 'Устройството изпълни Отвори (реле)'
   if (e.type === 'boot') {
     if (v === 9) return 'ESP рестартира от слаб ток — LCD загасва = reboot'
     if (v === 3) return 'Софтуерен restart (OTA / remote / бутон)'
