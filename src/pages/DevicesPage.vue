@@ -476,6 +476,7 @@ const logFilter = ref('money')
 
 const LOG_MONEY_TYPES = new Set([
   'coin', 'coin_pulses', 'credit_now', 'cr_after_coin', 'cr_before', 'cr_take', 'cr_left',
+  'cr_queued',
   'unlock', 'unlock_auto', 'unlock_pre_cr',
   'passage', 'passage_auto', 'passage_timeout', 'credit_kept', 'force_unlock',
   'remote_unlock', 'credit_clear', 'cashout', 'boot', 'coin_drop',
@@ -550,11 +551,12 @@ const logTypeLabels = {
   cr_after_coin: '① Баланс след монета',
   cr_before: '② Кредит ПРЕДИ удържане',
   cr_take: '③ Удържано (цена)',
-  cr_left: '④ Остатък СЛЕД unlock',
+  cr_left: '④ Остатък в кредита',
+  cr_queued: '⑤ Още отключвания на опашка',
   train_gap: 'Пауза train (настройка)',
   coin_drop: 'Отхвърлени импулси (inhibit)',
   unlock: 'Отключване (реле)',
-  unlock_auto: 'Авто отключване (остатък)',
+  unlock_auto: 'Следващо отключване (опашка)',
   unlock_pre_cr: 'Кредит преди unlock (стар)',
   unlock_blocked: 'Unlock БЛОКИРАН (dup)',
   unlock_blocked_cr: 'Кредит при блокиран unlock',
@@ -595,9 +597,9 @@ const bootReasonNames = {
 }
 
 const overpayOptions = [
-  { label: 'Изчистване след отключване', value: 0 },
+  { label: 'Опашка (1€ = 2 отваряния)', value: 0 },
   { label: 'Множество входове', value: 1 },
-  { label: 'Изчистване (явно)', value: 2 }
+  { label: 'Само 1 отваряне (мини остатък)', value: 2 }
 ]
 const sensorOptions = [
   { label: 'NO (контакт)', value: 0 },
@@ -682,6 +684,7 @@ function logValue(e) {
       e.type === 'cr_left') {
     return euro(v)
   }
+  if (e.type === 'cr_queued') return `${v}× отвор`
   if (e.type === 'coin_pulses' || e.type === 'coin_drop') return `${v} имп.`
   if (e.type === 'train_gap' || e.type === 'relay_on' || e.type === 'unlock_wait' ||
       e.type === 'unlock_wait_next' || e.type === 'unlock_blocked' || e.type === 'passage_timeout') {
@@ -694,19 +697,26 @@ function logExplain(e) {
   const v = Number(e.value) || 0
   const bal = euro(e.creditCents)
   if (e.type === 'coin_pulses') {
-    return v === 5
-      ? 'OK за 50¢ при 10¢/импулс'
-      : `Очаквани 5 за 50¢ — сега ${v}`
+    if (v === 5) return 'OK: 5 имп. = 0.50 € при 0.10 €/имп.'
+    if (v === 10) return 'OK: 10 имп. = 1.00 € — трябва 2 отключвания'
+    if (v === 9 || v === 8 || v === 11)
+      return `${v} имп. — вероятно bounce (очаквани 5 или 10). FW≥1.2.27 debounce 55ms`
+    return `${v} имп. × 0.10 €`
   }
-  if (e.type === 'coin') return `Пуснати +${euro(v)} (виж следващия ред за баланса)`
-  if (e.type === 'cr_after_coin') return `След монетата в кредита има ${euro(v)}`
+  if (e.type === 'coin') return `Пуснати +${euro(v)}`
+  if (e.type === 'cr_after_coin') return `Баланс след монета: ${euro(v)}`
   if (e.type === 'credit_now') return `Текущ баланс: ${euro(v)}`
-  if (e.type === 'cr_before') return `Преди отключване кредитът е ${euro(v)}`
-  if (e.type === 'cr_take') return `Взима се ${euro(v)} (цената за 1 отваряне)`
+  if (e.type === 'cr_before') return `Преди unlock: ${euro(v)}`
+  if (e.type === 'cr_take') return `Удържани ${euro(v)} за това отваряне`
   if (e.type === 'cr_left') {
     return v === 0
-      ? `Остатък ${euro(v)} — чисто след плащане`
-      : `Остатък ${euro(v)} (MultiEntry / непълна цена)`
+      ? `Остатък ${euro(v)}`
+      : `Остатък ${euro(v)} (към следваща монета)`
+  }
+  if (e.type === 'cr_queued') {
+    return v === 1
+      ? `Още 1 отключване след преминаване (напр. 1€ = 2×0.50)`
+      : `Още ${v} отключвания на опашка`
   }
   if (e.type === 'train_gap') return `Тишина ${v} ms преди да се затвори монетата`
   if (e.type === 'coin_drop') {
