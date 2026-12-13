@@ -475,7 +475,8 @@ const logWarnings = ref([])
 const logFilter = ref('money')
 
 const LOG_MONEY_TYPES = new Set([
-  'coin', 'coin_pulses', 'credit_now', 'cr_after_coin', 'cr_before', 'cr_take', 'cr_left',
+  'coin', 'coin_pulses', 'coin_bounce', 'credit_now',
+  'cr_after_coin', 'cr_before', 'cr_take', 'cr_left',
   'cr_queued',
   'unlock', 'unlock_auto', 'unlock_pre_cr',
   'passage', 'passage_auto', 'passage_timeout', 'credit_kept', 'force_unlock',
@@ -547,6 +548,7 @@ const logStory = computed(() => {
 const logTypeLabels = {
   coin: 'Монета пусната',
   coin_pulses: 'Импулси в монетата',
+  coin_bounce: 'Отхвърлен bounce',
   credit_now: 'Кредит сега (баланс)',
   cr_after_coin: '① Баланс след монета',
   cr_before: '② Кредит ПРЕДИ удържане',
@@ -685,6 +687,7 @@ function logValue(e) {
     return euro(v)
   }
   if (e.type === 'cr_queued') return `${v}× отвор`
+  if (e.type === 'coin_bounce') return `${v}× bounce`
   if (e.type === 'coin_pulses' || e.type === 'coin_drop') return `${v} имп.`
   if (e.type === 'train_gap' || e.type === 'relay_on' || e.type === 'unlock_wait' ||
       e.type === 'unlock_wait_next' || e.type === 'unlock_blocked' || e.type === 'passage_timeout') {
@@ -697,11 +700,15 @@ function logExplain(e) {
   const v = Number(e.value) || 0
   const bal = euro(e.creditCents)
   if (e.type === 'coin_pulses') {
-    if (v === 5) return 'OK: 5 имп. = 0.50 € при 0.10 €/имп.'
-    if (v === 10) return 'OK: 10 имп. = 1.00 € — трябва 2 отключвания'
-    if (v === 9 || v === 8 || v === 11)
-      return `${v} имп. — вероятно bounce (очаквани 5 или 10). FW≥1.2.27 debounce 55ms`
+    if (v === 5) return 'OK: 5 имп. = 0.50 € (като parking)'
+    if (v === 10) return 'OK: 10 имп. = 1.00 € — 2 отключвания при цена 0.50'
+    if (v === 20) return 'OK: 20 имп. = 2.00 €'
+    if (v !== 1 && v !== 2 && v !== 5 && v !== 10 && v !== 20)
+      return `${v} имп. — очаквани 1/2/5/10/20 (FW≥1.2.28 = parking debounce 20ms)`
     return `${v} имп. × 0.10 €`
+  }
+  if (e.type === 'coin_bounce') {
+    return `Отхвърлени ${v} ръба под debounce (parking-стил 20ms)`
   }
   if (e.type === 'coin') return `Пуснати +${euro(v)}`
   if (e.type === 'cr_after_coin') return `Баланс след монета: ${euro(v)}`
