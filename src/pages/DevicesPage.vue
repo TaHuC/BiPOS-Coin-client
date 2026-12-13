@@ -590,9 +590,9 @@ const bootReasonNames = {
 }
 
 const overpayOptions = [
-  { label: 'Кредит за следващ', value: 0 },
+  { label: 'Изчистване след отключване', value: 0 },
   { label: 'Множество входове', value: 1 },
-  { label: 'Изчистване', value: 2 }
+  { label: 'Изчистване (явно)', value: 2 }
 ]
 const sensorOptions = [
   { label: 'NO (контакт)', value: 0 },
