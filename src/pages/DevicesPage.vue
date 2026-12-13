@@ -475,7 +475,8 @@ const logWarnings = ref([])
 const logFilter = ref('money')
 
 const LOG_MONEY_TYPES = new Set([
-  'coin', 'coin_pulses', 'credit_now', 'unlock', 'unlock_auto', 'unlock_pre_cr',
+  'coin', 'coin_pulses', 'credit_now', 'cr_after_coin', 'cr_before', 'cr_take', 'cr_left',
+  'unlock', 'unlock_auto', 'unlock_pre_cr',
   'passage', 'passage_auto', 'passage_timeout', 'credit_kept', 'force_unlock',
   'remote_unlock', 'credit_clear', 'cashout', 'boot', 'coin_drop',
   'unlock_blocked', 'unlock_blocked_cr'
@@ -546,11 +547,15 @@ const logTypeLabels = {
   coin: 'Монета пусната',
   coin_pulses: 'Импулси в монетата',
   credit_now: 'Кредит сега (баланс)',
+  cr_after_coin: '① Баланс след монета',
+  cr_before: '② Кредит ПРЕДИ удържане',
+  cr_take: '③ Удържано (цена)',
+  cr_left: '④ Остатък СЛЕД unlock',
   train_gap: 'Пауза train (настройка)',
   coin_drop: 'Отхвърлени импулси (inhibit)',
-  unlock: 'Отключване (от кредит/монета)',
+  unlock: 'Отключване (реле)',
   unlock_auto: 'Авто отключване (остатък)',
-  unlock_pre_cr: 'Кредит преди unlock',
+  unlock_pre_cr: 'Кредит преди unlock (стар)',
   unlock_blocked: 'Unlock БЛОКИРАН (dup)',
   unlock_blocked_cr: 'Кредит при блокиран unlock',
   unlock_wait_train: 'Чака край на монета',
@@ -672,7 +677,9 @@ function logValue(e) {
   if (e.type === 'boot_pin') return `GPIO${v}`
   if (e.type === 'coin' || e.type === 'unlock' || e.type === 'unlock_auto' ||
       e.type === 'unlock_pre_cr' || e.type === 'unlock_blocked_cr' ||
-      e.type === 'unlock_wait_train' || e.type === 'credit_kept' || e.type === 'credit_now') {
+      e.type === 'unlock_wait_train' || e.type === 'credit_kept' || e.type === 'credit_now' ||
+      e.type === 'cr_after_coin' || e.type === 'cr_before' || e.type === 'cr_take' ||
+      e.type === 'cr_left') {
     return euro(v)
   }
   if (e.type === 'coin_pulses' || e.type === 'coin_drop') return `${v} имп.`
@@ -691,18 +698,26 @@ function logExplain(e) {
       ? 'OK за 50¢ при 10¢/импулс'
       : `Очаквани 5 за 50¢ — сега ${v}`
   }
-  if (e.type === 'coin') return `Клиентът пусна ${euro(v)} → баланс става ${bal}`
-  if (e.type === 'credit_now') return `Текущ баланс след операцията: ${euro(v)}`
+  if (e.type === 'coin') return `Пуснати +${euro(v)} (виж следващия ред за баланса)`
+  if (e.type === 'cr_after_coin') return `След монетата в кредита има ${euro(v)}`
+  if (e.type === 'credit_now') return `Текущ баланс: ${euro(v)}`
+  if (e.type === 'cr_before') return `Преди отключване кредитът е ${euro(v)}`
+  if (e.type === 'cr_take') return `Взима се ${euro(v)} (цената за 1 отваряне)`
+  if (e.type === 'cr_left') {
+    return v === 0
+      ? `Остатък ${euro(v)} — чисто след плащане`
+      : `Остатък ${euro(v)} (MultiEntry / непълна цена)`
+  }
   if (e.type === 'train_gap') return `Тишина ${v} ms преди да се затвори монетата`
   if (e.type === 'coin_drop') {
     return v > 0
       ? `${v} импулса след unlock (игнорирани)`
       : ''
   }
-  if (e.type === 'unlock_pre_cr') return `Имало ${euro(v)} преди удържане на цената → после баланс ${bal}`
-  if (e.type === 'unlock') return `Удържани ${euro(v)} за 1 отключване (от пуснати пари) · остават ${bal}`
+  if (e.type === 'unlock_pre_cr') return `Имало ${euro(v)} преди удържане (стар формат)`
+  if (e.type === 'unlock') return `Реле ще се пусне · платени ${euro(v)}`
   if (e.type === 'unlock_auto') {
-    return `След преминаване още има ≥ цена → ново отключване −${euro(v)} (не е нова монета) · остават ${bal}`
+    return `Авто отключване −${euro(v)} (не е нова монета)`
   }
   if (e.type === 'unlock_blocked') return `Втори unlock СПРЯН — минаха само ${(v / 1000).toFixed(1)}s`
   if (e.type === 'unlock_blocked_cr') return `Имало е ${euro(v)} кредит, но unlock е блокиран`
@@ -735,7 +750,9 @@ function logRowClass(e) {
   if (e.type === 'unlock_blocked' || e.type === 'unlock_blocked_cr') return 'bg-orange-2'
   if (e.type === 'coin_drop' || e.type === 'unlock_wait_train') return 'bg-yellow-2'
   if (e.type === 'passage_timeout') return 'bg-red-1'
-  if (e.type === 'coin' || e.type === 'coin_pulses' || e.type === 'credit_now') return 'bg-blue-1'
+  if (e.type === 'cr_before' || e.type === 'cr_take' || e.type === 'cr_left') return 'bg-teal-1'
+  if (e.type === 'coin' || e.type === 'coin_pulses' || e.type === 'credit_now' ||
+      e.type === 'cr_after_coin') return 'bg-blue-1'
   return ''
 }
 

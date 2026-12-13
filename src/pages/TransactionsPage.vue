@@ -166,7 +166,11 @@ const typeLabels = {
   boot: 'BOOT / рестарт',
   boot_pin: 'Coin GPIO',
   unlock_auto: 'Авто отключване (остатък)',
-  credit_now: 'Кредит баланс'
+  credit_now: 'Кредит баланс',
+  cr_after_coin: 'Баланс след монета',
+  cr_before: 'Кредит преди удържане',
+  cr_take: 'Удържано',
+  cr_left: 'Остатък след unlock'
 }
 
 const columns = computed(() => {
