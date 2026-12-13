@@ -245,7 +245,7 @@
                 min="15"
                 max="200"
                 label="Монета debounce (ms)"
-                hint="мин. между импулси · 20–25 (не 80 — губи multi-pulse монети)"
+                hint="мин. между валидни импулси · FW≥1.2.29 брои по ширина на LOW (спира 2×)"
                 filled
                 dense
                 :disable="!fieldOk('coinDebounceMs')"
@@ -703,12 +703,13 @@ function logExplain(e) {
     if (v === 5) return 'OK: 5 имп. = 0.50 € (като parking)'
     if (v === 10) return 'OK: 10 имп. = 1.00 € — 2 отключвания при цена 0.50'
     if (v === 20) return 'OK: 20 имп. = 2.00 €'
+    if (v === 40) return '40 имп. = 2× от 20 (2€) — качи FW≥1.2.29 (width gate)'
     if (v !== 1 && v !== 2 && v !== 5 && v !== 10 && v !== 20)
-      return `${v} имп. — очаквани 1/2/5/10/20 (FW≥1.2.28 = parking debounce 20ms)`
+      return `${v} имп. — очаквани 1/2/5/10/20`
     return `${v} имп. × 0.10 €`
   }
   if (e.type === 'coin_bounce') {
-    return `Отхвърлени ${v} ръба под debounce (parking-стил 20ms)`
+    return `Отхвърлени ${v} (твърде къс/дълъг LOW или debounce)`
   }
   if (e.type === 'coin') return `Пуснати +${euro(v)}`
   if (e.type === 'cr_after_coin') return `Баланс след монета: ${euro(v)}`
