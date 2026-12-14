@@ -849,6 +849,17 @@ function logExplain(e) {
     return bootReasonNames[v] || `Reset code ${v}`
   }
   if (e.type === 'boot_pin') return 'Пинът за монетника (трябва GPIO27)'
+  if (e.type === 'ota_fail') {
+    const v = Number(e.value) || 0
+    if (v === 404) return 'HTTP 404 — няма .bin за този чип на сървъра (качи в слота ESP32/8266)'
+    if (v === 401) return 'HTTP 401 — лош device token'
+    if (v === 1) return 'TLS/Update.begin — няма място или лош образ'
+    if (v === 2) return 'Грешка при запис в flash'
+    if (v === 3) return 'Размерът не съвпада / 0 байта'
+    if (v === 4) return 'Update.end неуспешен'
+    if (v === 5) return 'Timeout — няма данни 60 s (слаб WiFi / ток)'
+    if (v > 0) return `Код ${v}`
+  }
   return e.type
 }
 
