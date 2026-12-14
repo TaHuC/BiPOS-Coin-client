@@ -57,14 +57,24 @@
       <template #body-cell-lastSeen="props">
         <q-td :props="props">{{ formatTime(props.row.lastSeen) }}</q-td>
       </template>
+      <template #body-cell-chip="props">
+        <q-td :props="props">
+          <q-badge
+            v-if="deviceChip(props.row)"
+            :color="deviceChip(props.row) === 'esp8266' ? 'deep-orange' : 'primary'"
+            :label="deviceChip(props.row)"
+          />
+          <span v-else class="text-grey-6">—</span>
+        </q-td>
+      </template>
       <template #body-cell-lastFw="props">
         <q-td :props="props">
           <q-badge
-            :color="fwBadgeColor(props.row.lastFw)"
+            :color="fwBadgeColor(props.row)"
             :label="props.row.lastFw || '—'"
           >
             <q-tooltip>
-              {{ fwTooltip(props.row.lastFw) }}
+              {{ fwTooltip(props.row) }}
             </q-tooltip>
           </q-badge>
           <q-badge
@@ -74,8 +84,8 @@
             :label="`OTA→${props.row.otaTargetVersion || '?'}`"
           >
             <q-tooltip>
-              Заявено обновяване. Трябва FW ≥ 1.2.0, sync ON, idle, качен .bin на сървъра.
-              Ако модулът е 1.1.x — само USB flash, OTA няма.
+              Заявено обновяване. Трябва sync ON, idle, качен .bin за същия чип.
+              ESP32 и ESP8266 .bin не са еднакви.
             </q-tooltip>
           </q-badge>
         </q-td>
@@ -127,9 +137,21 @@
             <q-tooltip>
               {{
                 canOta(props.row)
-                  ? `OTA → ${latestFw || '?'}`
-                  : 'Качи firmware от меню Firmware или устройството вече е на тази версия'
+                  ? `OTA → ${expectedFwFor(props.row)} (${deviceChip(props.row) || 'esp32'})`
+                  : 'Качи .bin за този чип от Firmware или вече е актуално'
               }}
+            </q-tooltip>
+          </q-btn>
+          <q-btn
+            v-if="auth.isAdmin && !props.row.clientId"
+            dense
+            flat
+            color="deep-orange"
+            label="Замести"
+            @click="openReplace(props.row)"
+          >
+            <q-tooltip>
+              Замества изгоряло/старо устройство: прехвърля клиент, настройки, транзакции и инкаса
             </q-tooltip>
           </q-btn>
           <q-btn
@@ -139,6 +161,14 @@
             color="negative"
             label="Рестарт"
             @click="restartDevice(props.row)"
+          />
+          <q-btn
+            v-if="auth.isAdmin"
+            dense
+            flat
+            color="grey-8"
+            label="Изтрий"
+            @click="deleteDevice(props.row)"
           />
         </q-td>
       </template>
@@ -242,10 +272,10 @@
               <q-input
                 v-model.number="form.coinDebounceMs"
                 type="number"
-                min="15"
+                min="10"
                 max="200"
                 label="Монета debounce (ms)"
-                hint="мин. между валидни импулси · FW≥1.2.29 брои по ширина на LOW (спира 2×)"
+                hint="като parking: 20 · FALLING · FW≥1.2.31"
                 filled
                 dense
                 :disable="!fieldOk('coinDebounceMs')"
@@ -365,6 +395,44 @@
       </q-card>
     </q-dialog>
 
+    <q-dialog v-model="replaceDlg" persistent>
+      <q-card style="min-width: min(420px, 94vw)">
+        <q-card-section>
+          <div class="text-h6">Заместване на устройство</div>
+          <div class="text-caption text-grey-6 q-mt-xs">
+            Новото необвързано устройство
+            <strong>{{ replaceNew?.name || replaceNew?.id }}</strong>
+            ще приеме клиента, настройките, транзакциите и инкасата на старото.
+            Старото се премахва от списъка.
+          </div>
+        </q-card-section>
+        <q-card-section class="q-pt-none">
+          <q-select
+            v-model="replaceOldId"
+            :options="replaceOldOptions"
+            label="Кое устройство да се замести?"
+            filled
+            dense
+            emit-value
+            map-options
+            use-input
+            input-debounce="0"
+            @filter="filterReplaceOptions"
+          />
+        </q-card-section>
+        <q-card-actions align="right" class="q-pa-md">
+          <q-btn flat label="Отказ" v-close-popup />
+          <q-btn
+            color="deep-orange"
+            label="Замести"
+            :loading="replaceSaving"
+            :disable="!replaceOldId"
+            @click="confirmReplace"
+          />
+        </q-card-actions>
+      </q-card>
+    </q-dialog>
+
     <q-dialog v-model="logDlg" :maximized="$q.screen.lt.sm" @hide="stopLogLive">
       <q-card class="settings-card" style="min-width: min(780px, 96vw)">
         <q-card-section class="row items-center q-col-gutter-sm">
@@ -473,6 +541,11 @@ const logDeviceName = ref('')
 const logEvents = ref([])
 const logWarnings = ref([])
 const logFilter = ref('money')
+const replaceDlg = ref(false)
+const replaceSaving = ref(false)
+const replaceNew = ref(null)
+const replaceOldId = ref(null)
+const replaceOldOptions = ref([])
 
 const LOG_MONEY_TYPES = new Set([
   'coin', 'coin_pulses', 'coin_bounce', 'credit_now',
@@ -580,6 +653,8 @@ const logTypeLabels = {
   ota_start: 'OTA старт',
   ota_fail: 'OTA грешка',
   restart_request: 'Рестарт заявка',
+  device_replaced: 'Заместване на устройство',
+  rebind_request: 'Rebind token',
   boot: 'РЕСТАРТ / BOOT',
   boot_pin: 'Coin GPIO (diag)'
 }
@@ -618,6 +693,7 @@ const columns = computed(() => {
     cols.push({ name: 'clientName', label: 'Клиент', field: 'clientName', align: 'left' })
   }
   cols.push(
+    { name: 'chip', label: 'Чип', field: 'chip', align: 'left' },
     { name: 'lastFw', label: 'FW', field: 'lastFw', align: 'left' },
     { name: 'lastCredit', label: 'Кредит', field: 'lastCredit', align: 'right' },
     { name: 'cashCents', label: 'Натрупано', field: 'cashCents', align: 'right' },
@@ -634,11 +710,26 @@ const canCashout = computed(() => auth.isAdmin || auth.can('canCashout'))
 const canRestart = computed(() => auth.isAdmin || auth.can('canRestart'))
 const canOpen = computed(() => auth.isAdmin || auth.can('canOpen'))
 const canClearCredit = computed(() => auth.isAdmin || auth.can('canClearCredit'))
-const hasFirmware = ref(false)
+const firmwareByChip = ref({ esp32: null, esp8266: null })
+
+function deviceChip(row) {
+  if (row?.chip) return String(row.chip).toLowerCase()
+  const fw = String(row?.lastFw || '').toLowerCase()
+  if (fw.includes('8266')) return 'esp8266'
+  if (row?.lastFw) return 'esp32'
+  return null
+}
+
+function expectedFwFor(row) {
+  const chip = deviceChip(row) || 'esp32'
+  return firmwareByChip.value[chip]?.version || null
+}
 
 function canOta(row) {
-  if (!auth.isAdmin || !hasFirmware.value || !latestFw?.value) return false
-  return String(row.lastFw || '') !== String(latestFw.value)
+  if (!auth.isAdmin) return false
+  const expected = expectedFwFor(row)
+  if (!expected) return false
+  return String(row.lastFw || '') !== String(expected)
 }
 
 const clientOptions = computed(() =>
@@ -651,20 +742,21 @@ function euro(cents) {
 function formatTime(ts) {
   return ts ? new Date(ts).toLocaleString() : '—'
 }
-function fwIsCurrent(fw) {
-  const expected = latestFw?.value || ''
-  return !!(fw && expected && String(fw) === String(expected))
+function fwIsCurrent(row) {
+  const expected = expectedFwFor(row)
+  return !!(row?.lastFw && expected && String(row.lastFw) === String(expected))
 }
-function fwBadgeColor(fw) {
-  if (!fw) return 'grey'
-  if (!latestFw?.value) return 'blue-grey'
-  return fwIsCurrent(fw) ? 'positive' : 'warning'
+function fwBadgeColor(row) {
+  if (!row?.lastFw) return 'grey'
+  if (!expectedFwFor(row)) return 'blue-grey'
+  return fwIsCurrent(row) ? 'positive' : 'warning'
 }
-function fwTooltip(fw) {
-  const expected = latestFw?.value || '?'
-  if (!fw) return `Няма данни · очаквана ${expected}`
-  if (fwIsCurrent(fw)) return `Обновено (очаквана ${expected})`
-  return `Стара версия — очаквана ${expected}`
+function fwTooltip(row) {
+  const expected = expectedFwFor(row) || '?'
+  const chip = deviceChip(row) || 'esp32'
+  if (!row?.lastFw) return `Няма данни · ${chip} очаквана ${expected}`
+  if (fwIsCurrent(row)) return `Обновено (${chip} · ${expected})`
+  return `Стара версия — ${chip} очаквана ${expected}`
 }
 function fieldOk(key) {
   if (auth.isAdmin) return true
@@ -831,12 +923,18 @@ async function load({ quiet = false } = {}) {
       }
       try {
         const fw = await api.get('/api/admin/firmware', { headers: auth.headers })
-        hasFirmware.value = !!fw.data.firmware?.version
-        if (fw.data.firmware?.version && latestFw) {
-          latestFw.value = fw.data.firmware.version
+        firmwareByChip.value = {
+          esp32: fw.data.firmwareByChip?.esp32 || null,
+          esp8266: fw.data.firmwareByChip?.esp8266 || null
+        }
+        if (latestFw) {
+          latestFw.value =
+            firmwareByChip.value.esp32?.version ||
+            firmwareByChip.value.esp8266?.version ||
+            ''
         }
       } catch {
-        hasFirmware.value = false
+        firmwareByChip.value = { esp32: null, esp8266: null }
       }
     }
   } catch {
@@ -844,6 +942,77 @@ async function load({ quiet = false } = {}) {
   } finally {
     if (!quiet) loading.value = false
   }
+}
+
+function buildReplaceOptions(needle = '') {
+  const q = String(needle || '').toLowerCase().trim()
+  const newId = replaceNew.value?.id
+  return devices.value
+    .filter((d) => d.id !== newId)
+    .filter((d) => {
+      if (!q) return true
+      const hay = `${d.name || ''} ${d.id} ${d.clientName || ''}`.toLowerCase()
+      return hay.includes(q)
+    })
+    .map((d) => ({
+      label: `${d.name || d.id}${d.clientName ? ` · ${d.clientName}` : ' · без клиент'} (${d.id})`,
+      value: d.id
+    }))
+}
+
+function filterReplaceOptions(val, update) {
+  update(() => {
+    replaceOldOptions.value = buildReplaceOptions(val)
+  })
+}
+
+function openReplace(row) {
+  replaceNew.value = row
+  replaceOldId.value = null
+  replaceOldOptions.value = buildReplaceOptions()
+  replaceDlg.value = true
+}
+
+async function confirmReplace() {
+  if (!replaceNew.value?.id || !replaceOldId.value) return
+  const old = devices.value.find((d) => d.id === replaceOldId.value)
+  const oldLabel = old?.name || replaceOldId.value
+  $q.dialog({
+    title: 'Потвърди замяна',
+    message:
+      `„${replaceNew.value.name || replaceNew.value.id}“ ще замести „${oldLabel}“.\n` +
+      `Прехвърлят се: клиент, настройки, транзакции, инкаса и броячи.\n` +
+      `Старото устройство се изтрива от списъка.`,
+    cancel: true,
+    persistent: true,
+    ok: { label: 'Замести', color: 'deep-orange' }
+  }).onOk(async () => {
+    replaceSaving.value = true
+    try {
+      const { data } = await api.post(
+        `/api/admin/devices/${replaceNew.value.id}/replace`,
+        { oldDeviceId: replaceOldId.value },
+        { headers: auth.headers }
+      )
+      $q.notify({
+        type: 'positive',
+        message: `Заместено · прехвърлени ${data.eventsMoved ?? 0} събития`
+      })
+      replaceDlg.value = false
+      load()
+    } catch (e) {
+      const err = e?.response?.data?.error
+      const map = {
+        new_already_bound: 'Новото устройство вече е вързано към клиент',
+        old_not_found: 'Старото устройство не е намерено',
+        same_device: 'Избери различно устройство',
+        replace_failed: 'Грешка при замяна'
+      }
+      $q.notify({ type: 'negative', message: map[err] || 'Замяната неуспешна' })
+    } finally {
+      replaceSaving.value = false
+    }
+  })
 }
 
 async function openSettings(row) {
@@ -930,9 +1099,13 @@ async function cashout(row) {
 }
 
 async function otaDevice(row) {
+  const chip = deviceChip(row) || 'esp32'
+  const target = expectedFwFor(row) || '?'
   $q.dialog({
     title: 'Обнови FW',
-    message: `OTA на „${row.name || row.id}“ → ${latestFw?.value || '?'}?\nМодулът трябва да е idle; download при следващ heartbeat (~30 s).`,
+    message:
+      `OTA на „${row.name || row.id}“ (${chip}) → ${target}?\n` +
+      `Модулът трябва да е idle; дърпа .bin за ${chip} при следващ heartbeat.`,
     cancel: true,
     persistent: true,
     ok: { label: 'Обнови FW', color: 'info' }
@@ -945,15 +1118,44 @@ async function otaDevice(row) {
       )
       $q.notify({
         type: 'positive',
-        message: `OTA заявено → ${data.targetVersion}`
+        message: `OTA заявено → ${data.targetVersion} (${data.chip || chip})`
       })
       load({ quiet: true })
     } catch (e) {
       const err = e?.response?.data?.error
+      const chipErr = e?.response?.data?.chip
       $q.notify({
         type: 'negative',
-        message: err === 'no_firmware' ? 'Няма качен firmware' : 'Неуспешна заявка'
+        message:
+          err === 'no_firmware'
+            ? `Няма качен .bin за ${chipErr || chip}`
+            : 'Неуспешна заявка'
       })
+    }
+  })
+}
+
+async function deleteDevice(row) {
+  $q.dialog({
+    title: 'Изтрий устройство',
+    message:
+      `Изтриване на „${row.name || row.id}“?\n` +
+      `Премахват се и всички транзакции/инкаса в лога. Това не може да се отмени.`,
+    cancel: true,
+    persistent: true,
+    ok: { label: 'Изтрий', color: 'negative' }
+  }).onOk(async () => {
+    try {
+      const { data } = await api.delete(`/api/admin/devices/${row.id}`, {
+        headers: auth.headers
+      })
+      $q.notify({
+        type: 'positive',
+        message: `Изтрито · ${data.eventsDeleted ?? 0} събития`
+      })
+      load()
+    } catch {
+      $q.notify({ type: 'negative', message: 'Изтриването неуспешно' })
     }
   })
 }
