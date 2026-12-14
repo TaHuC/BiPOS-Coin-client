@@ -1001,6 +1001,7 @@ async function confirmReplace() {
       replaceDlg.value = false
       load()
     } catch (e) {
+      const status = e?.response?.status
       const err = e?.response?.data?.error
       const map = {
         new_already_bound: 'Новото устройство вече е вързано към клиент',
@@ -1008,7 +1009,11 @@ async function confirmReplace() {
         same_device: 'Избери различно устройство',
         replace_failed: 'Грешка при замяна'
       }
-      $q.notify({ type: 'negative', message: map[err] || 'Замяната неуспешна' })
+      let message = map[err] || 'Замяната неуспешна'
+      if (status === 404 || (typeof e?.response?.data === 'string' && String(e.response.data).includes('Cannot POST'))) {
+        message = 'API няма /replace — обнови и рестартирай сървъра (git pull)'
+      }
+      $q.notify({ type: 'negative', message })
     } finally {
       replaceSaving.value = false
     }
