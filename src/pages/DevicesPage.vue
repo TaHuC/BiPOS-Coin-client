@@ -834,6 +834,11 @@ function logExplain(e) {
   if (e.type === 'unlock_wait_train') return `Има достатъчен кредит (${euro(v)}), но още идват импулси`
   if (e.type === 'credit_kept') return `Timeout — никой не мина; ${euro(v)} остават в кредита (без безплатно 2-ро отключване)`
   if (e.type === 'passage_timeout') return `Никой не мина за ${v} ms`
+  if (e.type === 'force_unlock') {
+    return v === 1
+      ? 'Админ Отвори → удържан чакащ кредит (без двойно)'
+      : 'Админ Отвори → свободно реле'
+  }
   if (e.type === 'relay_on') return `Реле пуснато за ${v} ms`
   if (e.type === 'passage' || e.type === 'passage_auto') {
     return `Преминаване OK · ако баланс ≥ цена → следва auto отключване`
